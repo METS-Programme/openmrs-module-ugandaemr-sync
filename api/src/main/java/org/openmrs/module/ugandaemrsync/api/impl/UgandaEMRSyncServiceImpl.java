@@ -783,6 +783,14 @@ public class UgandaEMRSyncServiceImpl extends BaseOpenmrsService implements Ugan
     }
 
     /**
+     * @see UgandaEMRSyncService#purgeSyncFhirProfile(SyncFhirProfile)
+     */
+    @Override
+    public void purgeSyncFhirProfile(SyncFhirProfile syncFhirProfile) {
+        dao.purgeSyncFhirProfile(syncFhirProfile);
+    }
+
+    /**
      * @see UgandaEMRSyncService#getSyncFhirProfileById(Integer)
      */
     @Override

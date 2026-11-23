@@ -252,6 +252,13 @@ public interface UgandaEMRSyncService extends OpenmrsService {
     public SyncFhirProfile saveSyncFhirProfile(SyncFhirProfile syncFhirProfile);
 
     /**
+     * Permanently removes a Sync FHIR Profile from the database
+     * @param syncFhirProfile the Sync FHIR Profile to be purged
+     */
+    @Transactional
+    public void purgeSyncFhirProfile(SyncFhirProfile syncFhirProfile);
+
+    /**
      * This Method returs a Sync FHIR Profile that matches the id given
      * @param id the Id that will be used to match a sync fhir profile
      * @return the matched Sync FHIR Profile

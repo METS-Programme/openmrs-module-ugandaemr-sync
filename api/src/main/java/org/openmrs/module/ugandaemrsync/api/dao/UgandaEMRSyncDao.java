@@ -189,6 +189,13 @@ public class UgandaEMRSyncDao {
     }
 
     /**
+     * @see org.openmrs.module.ugandaemrsync.api.UgandaEMRSyncService#purgeSyncFhirProfile(SyncFhirProfile)
+     */
+    public void purgeSyncFhirProfile(SyncFhirProfile syncFhirProfile) {
+        getSession().delete(syncFhirProfile);
+    }
+
+    /**
      * @see org.openmrs.module.ugandaemrsync.api.UgandaEMRSyncService#saveFHIRResource(SyncFhirResource)
      */
     public SyncFhirResource saveSyncFHIRResource(SyncFhirResource syncFHIRResource) {

@@ -31,6 +31,7 @@ import org.openmrs.module.ugandaemrsync.web.interceptor.ResourceSecurityIntercep
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 
 @Resource(name = RestConstants.VERSION_1 + "/syncfhirprofile", supportedClass = SyncFhirProfile.class, supportedOpenmrsVersions = {"1.9.* - 9.*"})
@@ -84,6 +85,15 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
 		return Arrays.asList(Representation.DEFAULT, Representation.FULL);
 	}
 
+	/**
+	 * Adds the custom task class property. A profile with a null/empty customTaskClass is
+	 * executed by the generic scheduler task (GenericFhirProfileSchedulerTask); a profile
+	 * with a customTaskClass is executed by that dedicated task class.
+	 */
+	private void addCustomTaskClassProperty(DelegatingResourceDescription description) {
+		description.addProperty("customTaskClass");
+	}
+
 	@Override
 	public DelegatingResourceDescription getRepresentationDescription(Representation rep) {
 		if (rep instanceof DefaultRepresentation) {
@@ -111,6 +121,7 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
 			description.addProperty("dataToSyncStartDate");
 			description.addProperty("searchable");
 			description.addProperty("searchURL");
+			addCustomTaskClassProperty(description);
 			description.addSelfLink();
 			return description;
 		} else if (rep instanceof FullRepresentation) {
@@ -144,6 +155,7 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
 			description.addProperty("dataToSyncStartDate");
 			description.addProperty("searchable");
 			description.addProperty("searchURL");
+			addCustomTaskClassProperty(description);
 			description.addSelfLink();
 			description.addLink("full", ".?v=" + RestConstants.REPRESENTATION_FULL);
 			return description;
@@ -171,6 +183,7 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
 			description.addProperty("dataToSyncStartDate");
 			description.addProperty("searchable");
 			description.addProperty("searchURL");
+			addCustomTaskClassProperty(description);
 			description.addSelfLink();
 			return description;
 		}
@@ -178,13 +191,23 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
 	}
 
 	@Override
-	protected void delete(SyncFhirProfile syncFfhirProfile, String s, RequestContext requestContext) throws ResponseException {
-
+	@Secured(privilege = SyncPrivileges.MANAGE_FHIR_PROFILES)
+	protected void delete(SyncFhirProfile syncFfhirProfile, String reason, RequestContext requestContext) throws ResponseException {
+		// Void (soft-delete) the profile; purge performs the hard delete
+		if (syncFfhirProfile.getUuid() != null) {
+			Date now = new Date();
+			syncFfhirProfile.setVoided(true);
+			syncFfhirProfile.setVoidedBy(Context.getAuthenticatedUser());
+			syncFfhirProfile.setDateVoided(now);
+			syncFfhirProfile.setVoidReason(reason == null || reason.trim().isEmpty() ? "Deleted via REST" : reason);
+			Context.getService(UgandaEMRSyncService.class).saveSyncFhirProfile(syncFfhirProfile);
+		}
 	}
 
 	@Override
+	@Secured(privilege = SyncPrivileges.MANAGE_FHIR_PROFILES)
 	public void purge(SyncFhirProfile syncFfhirProfile, RequestContext requestContext) throws ResponseException {
-
+		Context.getService(UgandaEMRSyncService.class).purgeSyncFhirProfile(syncFfhirProfile);
 	}
 
 	@Override
@@ -211,6 +234,7 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
 		description.addProperty("dataToSyncStartDate");
 		description.addProperty("searchable");
 		description.addProperty("searchURL");
+		addCustomTaskClassProperty(description);
 
 		return description;
 	}
@@ -248,7 +272,8 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
                     .property("caseBasedPrimaryResourceTypeId", new StringProperty())
 					.property("resourceSearchParameter", new StringProperty())
 					.property("searchable", new BooleanProperty())
-					.property("searchURL", new StringProperty());
+					.property("searchURL", new StringProperty())
+					.property("customTaskClass", new StringProperty());
 		}
 		if (rep instanceof DefaultRepresentation) {
 			model.property("patientIdentifierType", new RefProperty("#/definitions/PatientIdentifierTypeGetRef"))
@@ -286,7 +311,8 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
                     .property("caseBasedPrimaryResourceTypeId", new StringProperty())
 					.property("resourceSearchParameter", new StringProperty())
 					.property("searchable", new BooleanProperty())
-					.property("searchURL", new StringProperty());
+					.property("searchURL", new StringProperty())
+					.property("customTaskClass", new StringProperty());
 
 		}
 		if (rep instanceof DefaultRepresentation) {
@@ -331,6 +357,7 @@ public class SyncFhirProfileResource extends DelegatingCrudResource<SyncFhirProf
 				.property("urlPassword", new StringProperty())
 				.property("searchURL", new StringProperty())
 				.property("dataToSyncStartDate", new DateProperty())
+				.property("customTaskClass", new StringProperty())
                 .property("patientIdentifierType", new RefProperty("#/definitions/PatientIdentifierTypeGetRef"))
                 .property("conceptSource", new RefProperty("#/definitions/ConceptGetRef"))
                 .property("creator", new RefProperty("#/definitions/UserGetRef"))
