@@ -58,29 +58,14 @@ public class GenericFhirProfileSchedulerTask extends AbstractTask {
         log.info("Starting Generic FHIR Profile Scheduler Task");
 
         try {
-            UgandaEMRSyncService service = Context.getService(UgandaEMRSyncService.class);
+            // Phase 1 - decide: build the ordered execution list
+            List<SyncFhirProfile> executionList = buildExecutionList();
 
-            // Get all enabled profiles
-            List<SyncFhirProfile> allProfiles = service.getAllSyncFhirProfile();
-            List<SyncFhirProfile> profilesToExecute = new ArrayList<>();
+            log.info("Found " + executionList.size() + " profiles to execute");
 
-            for (SyncFhirProfile profile : allProfiles) {
-                if (profile.getProfileEnabled() != null && profile.getProfileEnabled() && shouldExecuteProfile(profile)) {
-                    profilesToExecute.add(profile);
-                }
-            }
-
-            // Sort by execution priority if available
-            profilesToExecute.sort((p1, p2) -> {
-                Integer priority1 = p1.getExecutionPriority() != null ? p1.getExecutionPriority() : 5;
-                Integer priority2 = p2.getExecutionPriority() != null ? p2.getExecutionPriority() : 5;
-                return priority1.compareTo(priority2);
-            });
-
-            log.info("Found " + profilesToExecute.size() + " profiles to execute");
-
-            // Execute each profile
-            for (SyncFhirProfile profile : profilesToExecute) {
+            // Phase 2 - execute: run each profile normally on this scheduler thread,
+            // the same way dedicated tasks (e.g. SendLabRequestToALISTask) run theirs
+            for (SyncFhirProfile profile : executionList) {
                 try {
                     executeProfile(profile);
                 } catch (Exception e) {
@@ -96,6 +81,33 @@ public class GenericFhirProfileSchedulerTask extends AbstractTask {
     }
 
     /**
+     * Decide which profiles to run and in what order. Returns an empty-ordered execution
+     * list of enabled, due profiles sorted by execution priority. Pure selection logic -
+     * nothing here executes a profile.
+     */
+    private List<SyncFhirProfile> buildExecutionList() {
+        UgandaEMRSyncService service = Context.getService(UgandaEMRSyncService.class);
+
+        List<SyncFhirProfile> allProfiles = service.getAllSyncFhirProfile();
+        List<SyncFhirProfile> executionList = new ArrayList<>();
+
+        for (SyncFhirProfile profile : allProfiles) {
+            if (profile.getProfileEnabled() != null && profile.getProfileEnabled() && shouldExecuteProfile(profile)) {
+                executionList.add(profile);
+            }
+        }
+
+        // Sort by execution priority if available
+        executionList.sort((p1, p2) -> {
+            Integer priority1 = p1.getExecutionPriority() != null ? p1.getExecutionPriority() : 5;
+            Integer priority2 = p2.getExecutionPriority() != null ? p2.getExecutionPriority() : 5;
+            return priority1.compareTo(priority2);
+        });
+
+        return executionList;
+    }
+
+    /**
      * Determine if a profile should be executed based on its configuration
      */
     private boolean shouldExecuteProfile(SyncFhirProfile profile) {
@@ -105,16 +117,6 @@ public class GenericFhirProfileSchedulerTask extends AbstractTask {
         if (profile.getCustomTaskClass() != null && !profile.getCustomTaskClass().trim().isEmpty()) {
             log.debug("Profile " + profile.getName() + " has custom task class: " + profile.getCustomTaskClass() +
                      ". Skipping execution in generic scheduler - handled by dedicated task.");
-            return false;
-        }
-
-        // Check if schedule is configured and enabled
-        if (profile.getScheduleEnabled() != null && !profile.getScheduleEnabled()) {
-            return false;
-        }
-
-        // Check if profile itself is enabled
-        if (profile.getProfileEnabled() == null || !profile.getProfileEnabled()) {
             return false;
         }
 
@@ -150,15 +152,16 @@ public class GenericFhirProfileSchedulerTask extends AbstractTask {
     }
 
     /**
-     * Check if a profile is due for execution based on its schedule type and last execution
-     * This prevents long-running profiles from blocking other profiles from running
+     * Check if a profile is due for execution based on its schedule type and last execution.
+     * A profile with no schedule type (or an unknown one) runs on this task's own interval,
+     * i.e. every time the generic scheduler fires. Only MANUAL suppresses automatic execution.
      */
     private boolean isDueForExecution(SyncFhirProfile profile, Date now) {
         String scheduleType = profile.getScheduleType();
 
-        // If no schedule type is set, don't run automatically (manual only)
+        // If no schedule type is set, run on the generic scheduler task's own interval
         if (scheduleType == null || scheduleType.isEmpty()) {
-            return false;
+            return true;
         }
 
         // MANUAL schedules should never run automatically
@@ -212,8 +215,9 @@ public class GenericFhirProfileSchedulerTask extends AbstractTask {
                 return false;
 
             default:
-                log.warn("Unknown schedule type for profile " + profile.getName() + ": " + scheduleType);
-                return false;
+                log.warn("Unknown schedule type for profile " + profile.getName() + ": " + scheduleType
+                    + "; running on the generic scheduler task's own interval");
+                return true;
         }
     }
 
@@ -224,7 +228,6 @@ public class GenericFhirProfileSchedulerTask extends AbstractTask {
         log.info("Executing FHIR profile: " + profile.getName());
 
         UgandaEMRSyncService service = Context.getService(UgandaEMRSyncService.class);
-        SyncFHIRRecord syncFHIRRecord = new SyncFHIRRecord();
 
         // Update status to running
         profile.setLastExecutionStatus("RUNNING");
@@ -235,11 +238,23 @@ public class GenericFhirProfileSchedulerTask extends AbstractTask {
         boolean success = false;
 
         try {
-            // Execute with timeout if configured
-            if (profile.getTimeoutDuration() != null && profile.getTimeoutDuration() > 0) {
-                executeWithTimeout(syncFHIRRecord, profile, profile.getTimeoutDuration());
+            SyncFHIRRecord syncFHIRRecord = new SyncFHIRRecord();
+
+            // Generate resources based on profile type
+            if (profile.getIsCaseBasedProfile() != null && profile.getIsCaseBasedProfile()) {
+                log.debug("Generating case-based FHIR resources for profile: " + profile.getName());
+                syncFHIRRecord.generateCaseBasedFHIRResourceBundles(profile);
             } else {
-                executeProfileLogic(syncFHIRRecord, profile);
+                log.debug("Generating resource-based FHIR resources for profile: " + profile.getName());
+                // For resource-based profiles, we'll need to implement this method or handle differently
+                log.info("Resource-based profiles not yet fully implemented, using case-based approach");
+                syncFHIRRecord.generateCaseBasedFHIRResourceBundles(profile);
+            }
+
+            // Send resources if configured
+            if (profile.getGenerateBundle() != null && profile.getGenerateBundle()) {
+                log.debug("Sending FHIR resources for profile: " + profile.getName());
+                syncFHIRRecord.sendFhirResourcesTo(profile);
             }
 
             success = true;
@@ -295,56 +310,6 @@ public class GenericFhirProfileSchedulerTask extends AbstractTask {
             saveProfile(service, profile);
 
             log.info("Profile execution completed in " + executionTime + "ms: " + profile.getName());
-        }
-    }
-
-    /**
-     * Execute profile logic with timeout protection
-     */
-    private void executeWithTimeout(SyncFHIRRecord syncFHIRRecord, SyncFhirProfile profile, long timeoutMs) throws Exception {
-        Thread executionThread = new Thread(() -> {
-            try {
-                executeProfileLogic(syncFHIRRecord, profile);
-            } catch (Exception e) {
-                throw new RuntimeException("Execution failed", e);
-            }
-        });
-
-        executionThread.start();
-
-        try {
-            executionThread.join(timeoutMs);
-
-            if (executionThread.isAlive()) {
-                executionThread.interrupt();
-                throw new RuntimeException("Profile execution timed out after " + timeoutMs + "ms");
-            }
-
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException("Profile execution interrupted", e);
-        }
-    }
-
-    /**
-     * Execute the actual profile logic based on profile type
-     */
-    private void executeProfileLogic(SyncFHIRRecord syncFHIRRecord, SyncFhirProfile profile) throws Exception {
-        // Generate resources based on profile type
-        if (profile.getIsCaseBasedProfile() != null && profile.getIsCaseBasedProfile()) {
-            log.debug("Generating case-based FHIR resources for profile: " + profile.getName());
-            syncFHIRRecord.generateCaseBasedFHIRResourceBundles(profile);
-        } else {
-            log.debug("Generating resource-based FHIR resources for profile: " + profile.getName());
-            // For resource-based profiles, we'll need to implement this method or handle differently
-            log.info("Resource-based profiles not yet fully implemented, using case-based approach");
-            syncFHIRRecord.generateCaseBasedFHIRResourceBundles(profile);
-        }
-
-        // Send resources if configured
-        if (profile.getGenerateBundle() != null && profile.getGenerateBundle()) {
-            log.debug("Sending FHIR resources for profile: " + profile.getName());
-            syncFHIRRecord.sendFhirResourcesTo(profile);
         }
     }
 
